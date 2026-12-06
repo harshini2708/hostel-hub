@@ -1,8 +1,9 @@
 from pathlib import Path
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from backend.config import settings
+from backend.database import db
 from backend.routers import (
     auth_router,
     menu_router,
@@ -30,6 +31,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"Internal server error: {str(exc)}"}
+    )
+
 # Register routers
 app.include_router(auth_router.router)
 app.include_router(menu_router.router)
@@ -39,27 +47,37 @@ app.include_router(polls_router.router)
 app.include_router(suggestions_router.router)
 app.include_router(dashboard_router.router)
 
-# Serve Frontend Directly from the Server
-@app.get("/", response_class=FileResponse)
-async def serve_frontend():
-    return FileResponse(BASE_DIR / "index.html")
+NO_CACHE_HEADERS = {
+    "Cache-Control": "no-cache, no-store, must-revalidate",
+    "Pragma": "no-cache",
+    "Expires": "0",
+}
 
-@app.get("/api.js", response_class=FileResponse)
+# Serve Frontend Directly from the Server
+@app.api_route("/", methods=["GET", "HEAD"], response_class=FileResponse)
+async def serve_frontend():
+    return FileResponse(BASE_DIR / "index.html", headers=NO_CACHE_HEADERS)
+
+@app.api_route("/api.js", methods=["GET", "HEAD"], response_class=FileResponse)
 async def serve_api_js():
-    return FileResponse(BASE_DIR / "api.js")
+    return FileResponse(BASE_DIR / "api.js", media_type="application/javascript", headers=NO_CACHE_HEADERS)
 
 @app.get("/api/info")
 async def api_info():
     return {
         "app": "HostelHub API",
         "status": "online",
+        "database": "supabase" if db.use_supabase else "sqlite",
         "docs": "/docs",
         "version": "1.0.0"
     }
 
-@app.get("/api/health")
+@app.api_route("/api/health", methods=["GET", "HEAD"])
 async def health():
-    return {"status": "healthy"}
+    return {
+        "status": "healthy",
+        "database": "supabase" if db.use_supabase else "sqlite"
+    }
 
 if __name__ == "__main__":
     import uvicorn

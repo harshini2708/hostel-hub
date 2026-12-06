@@ -14,7 +14,9 @@ const isLocalhost = Boolean(
 
 let API_BASE_URL = DEFAULT_CLOUD_API;
 
-if (isLocalhost) {
+if (window.location.protocol === 'file:') {
+  API_BASE_URL = 'http://127.0.0.1:8000/api';
+} else if (isLocalhost || window.location.hostname.endsWith('.onrender.com')) {
   API_BASE_URL = `${window.location.origin}/api`;
 } else if (localStorage.getItem('hostelhub_api_url')) {
   API_BASE_URL = localStorage.getItem('hostelhub_api_url');
@@ -59,18 +61,31 @@ const api = {
       headers['Authorization'] = `Bearer ${token}`;
     }
 
+    const controller = new AbortController();
+    const timeoutMs = options.timeoutMs || 45000;
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
     try {
-      const response = await fetch(url, { ...options, headers });
+      const response = await fetch(url, { ...options, headers, signal: controller.signal });
       const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
-        const errorMsg = data.detail || (typeof data === 'string' ? data : 'An error occurred.');
-        throw new Error(errorMsg);
+        const errorMsg = data.detail || (typeof data === 'string' ? data : `Request failed (${response.status}).`);
+        const err = new Error(errorMsg);
+        err.status = response.status;
+        throw err;
       }
       return data;
     } catch (err) {
+      if (err.name === 'AbortError') {
+        const timeoutErr = new Error('Server is waking up or took too long to respond. Please click Retry.');
+        timeoutErr.status = 408;
+        throw timeoutErr;
+      }
       console.error(`API Error on [${options.method || 'GET'} ${endpoint}]:`, err);
       throw err;
+    } finally {
+      clearTimeout(timer);
     }
   },
 

@@ -20,10 +20,13 @@ class DatabaseManager:
             try:
                 from supabase import create_client
                 self.supabase = create_client(settings.SUPABASE_URL, settings.SUPABASE_KEY)
+                # Verify actual network connectivity & table access before committing to Supabase mode
+                self.supabase.table("users").select("id").limit(1).execute()
                 print("Connected to Supabase PostgreSQL.")
                 self._seed_supabase_if_empty()
             except Exception as e:
                 print(f"Supabase connection warning: {e}. Falling back to persistent local storage.")
+                self.supabase = None
                 self.use_supabase = False
 
         if not self.use_supabase:

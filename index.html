@@ -325,11 +325,11 @@
     <button data-tab="complaints">📝 Complaints</button>
     <button data-tab="polls">📊 Polls</button>
     <button data-tab="suggestions">💡 Suggestions</button>
-    <button data-tab="dashboard">🤖 Dashboard</button>
+    <button data-tab="dashboard" style="display:none">🤖 Dashboard</button>
   </nav>
 
   <main id="main">
-    <div class="empty">Loading HostelHub live modules...</div>
+    <div class="empty">Connecting to HostelHub server... (free cloud hosting may take ~20–40s on first wake-up)</div>
   </main>
   <div class="prototype-note">HostelHub Full-Stack Application · Connected to FastAPI & Supabase PostgreSQL</div>
 </div>
@@ -387,7 +387,8 @@ const state = {
   suggestions: [],
   dashboardData: null,
   authTargetRole: 'student',
-  isRegistering: false
+  isRegistering: false,
+  loadError: null
 };
 
 const KEYWORDS = {
@@ -421,7 +422,8 @@ function escapeHtml(s){
 }
 
 /* ============ DATA FETCHING FROM BACKEND ============ */
-async function loadTabData(){
+async function loadTabData(allowAutoRetry = true){
+  state.loadError = null;
   try {
     if(state.tab === 'menu'){
       const res = await api.menu.get();
@@ -440,6 +442,26 @@ async function loadTabData(){
     }
   } catch (err) {
     console.error('Failed to load tab data:', err);
+    if (err.status === 401) {
+      api.logout();
+      state.currentUser = null;
+      if (allowAutoRetry && state.role === 'student') {
+        try {
+          const res = await api.auth.login('student@hostel.edu', 'Student@123');
+          state.currentUser = res.user;
+          state.role = res.user.role;
+          return await loadTabData(false);
+        } catch (loginErr) {
+          state.loadError = loginErr.message || 'Session expired. Please sign in again.';
+        }
+      } else {
+        state.role = 'student';
+        state.tab = 'menu';
+        state.loadError = 'Your session expired. Please sign in again.';
+      }
+    } else {
+      state.loadError = err.message || 'Unable to reach the HostelHub server.';
+    }
   }
   render();
 }
@@ -470,6 +492,21 @@ function render(){
   }
 
   const main = document.getElementById('main');
+  if (state.loadError) {
+    main.innerHTML = `<div class="card" style="text-align:center;padding:24px;">
+      <div style="font-size:28px;margin-bottom:8px;">⚠️</div>
+      <h3 style="margin:0 0 6px;">Connection / Session Notice</h3>
+      <p class="section-sub" style="margin-bottom:14px;">${escapeHtml(state.loadError)}</p>
+      <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+        <button class="submit-btn" id="retryLoadBtn">↻ Retry</button>
+        <button class="resolve-btn" style="margin-top:0;padding:10px 16px;border-radius:9px;" id="openLoginFromErrorBtn">Sign In</button>
+      </div>
+    </div>`;
+    document.getElementById('retryLoadBtn').onclick = () => loadTabData(true);
+    document.getElementById('openLoginFromErrorBtn').onclick = () => openAuth(state.role);
+    return;
+  }
+
   main.innerHTML = {
     menu: renderMenu,
     feedback: renderFeedback,
@@ -1105,17 +1142,37 @@ async function initApp(){
   const token = api.getToken();
 
   if(token && user){
-    state.currentUser = user;
-    state.role = user.role;
-  } else {
+    try {
+      const verified = await api.auth.getMe();
+      state.currentUser = {
+        id: verified.id,
+        email: verified.email,
+        role: verified.role,
+        name: verified.full_name,
+        room: verified.room_number
+      };
+      api.setCurrentUser(state.currentUser);
+      state.role = verified.role;
+    } catch (err) {
+      if (err.status === 401) {
+        api.logout();
+        user = null;
+      } else {
+        state.currentUser = user;
+        state.role = user.role;
+      }
+    }
+  }
+
+  if(!api.getToken()){
     // Convenient automatic demo login for seamless first impression
     try {
       const res = await api.auth.login('student@hostel.edu', 'Student@123');
       state.currentUser = res.user;
       state.role = res.user.role;
-    } catch {
-      // If server not yet running or credentials changed, open login modal
+    } catch (err) {
       state.currentUser = null;
+      state.role = 'student';
     }
   }
 
